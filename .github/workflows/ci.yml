@@ -110,6 +110,11 @@ jobs:
       - name: Validate the compose file
         run: docker compose -f hack-pass/vid-source/docker-compose.yml config --quiet
 
+      - name: Validate the Render blueprint
+        # render.yaml is what actually creates the production services; a
+        # syntax error there only surfaces when Render tries to sync it.
+        run: python3 -c "import yaml; yaml.safe_load(open('render.yaml')); print('render.yaml ok')"
+
       - name: Build the API image
         run: docker build -f hack-pass/vid-source/backend/Dockerfile -t vid-api:ci hack-pass/vid-source
 

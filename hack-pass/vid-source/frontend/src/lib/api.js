@@ -1,6 +1,11 @@
 import axios from "axios";
 
-export const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
+// `|| ""` matters: without it an unset REACT_APP_BACKEND_URL (the case for a
+// plain `yarn build`, e.g. Render's static site) yields the literal string
+// "undefined/api" and every request 404s in production. Local dev sets it to
+// http://127.0.0.1:8001 via run.bat; production builds leave it unset and
+// call `/api` on whatever host served the page.
+export const API = `${process.env.REACT_APP_BACKEND_URL || ""}/api`;
 export const api = axios.create({ baseURL: API, withCredentials: true });
 
 let refreshing = null;

@@ -14,6 +14,10 @@ python-dotenv           # server.py: load_dotenv()
 # Database
 motor                   # AsyncIOMotorClient in server.py
 pymongo                 # pulled by motor; listed so the pin is explicit
+# Required the moment MONGO_URL is a mongodb+srv:// (Atlas) URI: pymongo
+# resolves SRV records through dnspython and raises without it. Harmless
+# for plain mongodb:// URLs, so local dev and Docker Compose are unaffected.
+dnspython
 
 # Auth
 bcrypt                  # auth.py: hash_password / verify_password

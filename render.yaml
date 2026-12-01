@@ -1,0 +1,110 @@
+# ===========================================================================
+#  VID on Render - $0 (Hobby workspace)
+#
+#  Applied automatically when you connect the repo to Render ("Blueprints").
+#  Full walkthrough, including the two steps that must happen AFTER the
+#  services exist: RENDER.md.
+#
+#  Architecture:
+#
+#    browser ──HTTPS──> vid-web  (static site: React build on Render's CDN,
+#                 │              no compute plan, never sleeps, $0)
+#                 │
+#                 └─ rewrite /api/* ──> vid-api (Docker: FastAPI + uvicorn,
+#                                      plan "free": 512 MB / 0.1 CPU,
+#                                      sleeps after 15 min idle)
+#                                              │
+#                                              └── mongodb+srv:// ... Atlas M0 (free)
+#
+#  The rewrite keeps the browser on a single origin, so cookies
+#  (secure + SameSite=None) and the baked "/api" base URL work exactly as
+#  they do behind nginx in the Docker Compose stack - no CORS involved.
+#
+#  The ONNX classifier is intentionally OFF here: it peaks at 576 MB
+#  (measured) and a free instance is capped at 512 MB, so loading it would
+#  OOM-kill the container on the first analysis. The acoustic heuristics
+#  carry the demo. RENDER.md documents the one-click upgrade to the
+#  $25/mo 2 GB instance that can run the model.
+# ===========================================================================
+
+services:
+  # -------------------------------------------------------------------------
+  #  Frontend: static site (no compute plan -> never sleeps, $0)
+  # -------------------------------------------------------------------------
+  - type: web
+    runtime: static
+    name: vid-web
+    # Build and publish happen inside this directory; changes elsewhere in
+    # the repo do not trigger a rebuild (and do not burn build minutes).
+    rootDir: hack-pass/vid-source/frontend
+    # Same flags as frontend/Dockerfile and .github/workflows/ci.yml so the
+    # three cannot drift: CI=false keeps lint warnings from failing the build,
+    # sourcemaps off because the source is already public.
+    # REACT_APP_BACKEND_URL is deliberately NOT set - api.js falls back to ""
+    # and emits `/api`, which the rewrite below resolves.
+    buildCommand: >-
+      npm install -g yarn@1.22.22 --no-audit --no-fund &&
+      yarn install --frozen-lockfile --network-timeout 600000 &&
+      CI=false GENERATE_SOURCEMAP=false yarn build
+    staticPublishPath: ./build
+    # Security headers, matching deploy/nginx/tpl/_server.conf.inc.
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: SAMEORIGIN
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+    # NOTE: the /api rewrite can only be added once vid-api exists, because
+    # its onrender.com URL (vid-api-<random>.onrender.com) is assigned at
+    # creation. Add it in the dashboard (Redirects/Rewrites tab) or paste the
+    # real URL below - RENDER.md step 4 shows the exact rules:
+    #
+    # routes:
+    #   - type: rewrite
+    #     source: /api/*
+    #     destination: https://vid-api-<random>.onrender.com/api/*
+    #   - type: rewrite
+    #     source: /api
+    #     destination: https://vid-api-<random>.onrender.com/api
+
+  # -------------------------------------------------------------------------
+  #  Backend: Docker image built from the existing backend/Dockerfile
+  # -------------------------------------------------------------------------
+  - type: web
+    runtime: docker
+    name: vid-api
+    rootDir: hack-pass/vid-source
+    # Relative to rootDir. dockerContext defaults to rootDir as well, which
+    # is what the Dockerfile expects (`COPY backend/ ...`) and what makes
+    # .dockerignore apply.
+    dockerfilePath: backend/Dockerfile
+    # CRITICAL: omitting `plan` makes Render default to the paid
+    # 0.5c-512mb instance ($7/mo). This deploy is meant to cost nothing.
+    plan: free
+    # Render (not Docker HEALTHCHECK) probes this from outside; it is 200
+    # only when MongoDB answers, so a broken Atlas string shows up here.
+    healthCheckPath: /api/health
+    envVars:
+      # mongodb+srv:// URI from Atlas - entered when the Blueprint is applied
+      # (sync: false = Render prompts instead of storing a placeholder).
+      - key: MONGO_URL
+        sync: false
+      - key: DB_NAME
+        value: hackpass
+      # Render generates a 256-bit value; rotating it logs everyone out.
+      - key: JWT_SECRET
+        generateValue: true
+      # Seeded as the admin account on first boot (server.py startup).
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      # The classifier must stay off on the free 512 MB instance (it needs
+      # 576 MB). Remove this line ONLY after switching to a 1c-2g instance -
+      # RENDER.md "Upgrading to the model".
+      - key: VID_SKIP_MODEL_DOWNLOAD
+        value: "1"
