@@ -91,8 +91,8 @@ ENTRYPOINT ["/usr/local/bin/api-entrypoint.sh"]
 # Shell form so the port can come from $PORT: Render assigns PORT (default
 # 10000) and routes traffic to it; Docker Compose does not set PORT and gets
 # the historical 8001, which is also what the compose healthcheck probes.
-CMD sh -c 'exec python -m uvicorn server:app \
+CMD exec python -m uvicorn server:app \
     --host 0.0.0.0 \
     --port "${PORT:-8001}" \
     --proxy-headers \
-    --forwarded-allow-ips "*"'
+    --forwarded-allow-ips "*"
