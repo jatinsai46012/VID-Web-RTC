@@ -37,13 +37,16 @@ services:
     # Build and publish happen inside this directory; changes elsewhere in
     # the repo do not trigger a rebuild (and do not burn build minutes).
     rootDir: hack-pass/vid-source/frontend
-    # Same flags as frontend/Dockerfile and .github/workflows/ci.yml so the
-    # three cannot drift: CI=false keeps lint warnings from failing the build,
-    # sourcemaps off because the source is already public.
+    # Render already ships yarn 1.22.22 (pinned by packageManager in
+    # package.json) and installs dependencies with it before this command
+    # runs. Do NOT add `npm install -g yarn`: on Render the global
+    # node_modules directory is read-only, so that step fails the build with
+    # `EROFS: read-only file system`.
+    # CI=false keeps lint warnings from failing the build, sourcemaps off
+    # because the source is already public.
     # REACT_APP_BACKEND_URL is deliberately NOT set - api.js falls back to ""
     # and emits `/api`, which the rewrite below resolves.
     buildCommand: >-
-      npm install -g yarn@1.22.22 --no-audit --no-fund &&
       yarn install --frozen-lockfile --network-timeout 600000 &&
       CI=false GENERATE_SOURCEMAP=false yarn build
     staticPublishPath: ./build
@@ -58,18 +61,17 @@ services:
       - path: /*
         name: Referrer-Policy
         value: strict-origin-when-cross-origin
-    # NOTE: the /api rewrite can only be added once vid-api exists, because
-    # its onrender.com URL (vid-api-<random>.onrender.com) is assigned at
-    # creation. Add it in the dashboard (Redirects/Rewrites tab) or paste the
-    # real URL below - RENDER.md step 4 shows the exact rules:
-    #
-    # routes:
-    #   - type: rewrite
-    #     source: /api/*
-    #     destination: https://vid-api-<random>.onrender.com/api/*
-    #   - type: rewrite
-    #     source: /api
-    #     destination: https://vid-api-<random>.onrender.com/api
+    # Keep the browser on one origin: /api goes to the Docker service, which
+    # is what makes the secure SameSite=None cookies work without CORS.
+    # The API host is fixed for the lifetime of this service - update it here
+    # only if the vid-api service is ever deleted and recreated.
+    routes:
+      - type: rewrite
+        source: /api/*
+        destination: https://vid-api-i7my.onrender.com/api/*
+      - type: rewrite
+        source: /api
+        destination: https://vid-api-i7my.onrender.com/api
 
   # -------------------------------------------------------------------------
   #  Backend: Docker image built from the existing backend/Dockerfile
@@ -91,6 +93,8 @@ services:
     envVars:
       # mongodb+srv:// URI from Atlas - entered when the Blueprint is applied
       # (sync: false = Render prompts instead of storing a placeholder).
+      # It MUST start with mongodb+srv:// (or mongodb://); any other value
+      # crashes the boot with pymongo InvalidURI.
       - key: MONGO_URL
         sync: false
       - key: DB_NAME
